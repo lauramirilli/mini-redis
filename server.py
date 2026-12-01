@@ -46,8 +46,9 @@ def validar_set(args):
     
     return None
 
-def aplicar_comando(linha):
-    comando, args = parsear(linha)
+def aplicar_comando(partes):
+    comando = partes[0].upper()
+    args = partes[1:]
     chave = args[0]
     quando_expira = -1
 
@@ -73,6 +74,56 @@ def aplicar_comando(linha):
                 apagados += 1
         return apagados
 
+def resp_simples(texto):
+    return f"+{texto}\r\n"
+
+def resp_erro(texto):
+    return f"-{texto}\r\n"
+
+def resp_inteiro(numero):
+    return f":{numero}\r\n"
+
+def resp_bulk(texto):
+    return f"${len(texto.encode('utf-8'))}\r\n{texto}\r\n"
+
+def resp_nil():
+    return f"$-1\r\n"
+
+def ler_comando_resp(buffer):
+    fim = buffer.find(b"\r\n")
+
+    if fim == -1:
+        return None
+    
+    qnt_args = int(buffer[1:fim])
+
+    pos = fim + 2
+    args = []
+
+    for _ in range(qnt_args):
+        fim = buffer.find(b"\r\n", pos)
+
+        if fim == -1:
+            return None
+
+        numero = int(buffer[pos + 1:fim])
+        inicio = fim + 2
+        final = inicio + numero
+
+        if final + 2 > len(buffer):
+            return None
+
+        args.append(buffer[inicio:final].decode("utf-8"))
+        pos = final + 2
+
+    return args, pos
+
+def escrever_comando_resp(partes):
+    texto = f"*{len(partes)}\r\n"
+    for parte in partes:
+        texto += resp_bulk(parte)
+    return texto
+
 def aceitar_conexao(server_socket):
 
     client_socket, endereco = server_socket.accept()
@@ -82,7 +133,6 @@ def aceitar_conexao(server_socket):
 
     dado_extra = {"buffer": b""}
     sel.register(client_socket, selectors.EVENT_READ, dado_extra)
-
 
 def atender_cliente(client_socket, dado_extra, arquivo_log):
 
@@ -96,13 +146,16 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
 
     dado_extra["buffer"] += data
 
-    while b'\n' in dado_extra["buffer"]:
-        linha_bytes, dado_extra["buffer"] = dado_extra["buffer"].split(b"\n", 1)
+    while True:
+        resultado = ler_comando_resp(dado_extra["buffer"])
+        if resultado is None:
+            break
+        partes, consumidos = resultado
+        dado_extra["buffer"] = dado_extra["buffer"][consumidos:]
+        comando = partes[0].upper()
+        args = partes[1:]
 
         try:
-            linha = linha_bytes.decode('utf-8')
-            comando, args = parsear(linha)
-
             if comando not in COMANDOS:
                 resposta = f"ERR unknown command '{comando.lower()}', with args beginning with: {' '.join(args)}\n"
 
@@ -118,12 +171,13 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
                     if erro:
                         resposta = erro
                     else:
-                        quando_expira = aplicar_comando(linha)
+                        quando_expira = aplicar_comando(partes)
                         valor = args[1]
                         if quando_expira != -1:
-                            arquivo_log.write(f'{comando} {chave} {valor} PXAT {quando_expira}\n')
+                            comando_log = ["SET", chave, valor, "PXAT", str(quando_expira)]
+                            arquivo_log.write(escrever_comando_resp(comando_log))
                         else:
-                            arquivo_log.write(f'{linha}\n')
+                            arquivo_log.write(escrever_comando_resp(partes))
                         arquivo_log.flush()
                         os.fsync(arquivo_log.fileno())
                         resposta = "OK\n"
@@ -136,9 +190,9 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
                         dicionario.pop(chave)
                         resposta = f"(nil)\n"
                 elif comando == 'DEL':
-                    apagados = aplicar_comando(linha)
+                    apagados = aplicar_comando(partes)
                     if apagados > 0:
-                        arquivo_log.write(f'{linha}\n')
+                        arquivo_log.write(escrever_comando_resp(partes))
                         arquivo_log.flush()
                         os.fsync(arquivo_log.fileno())
                     resposta = f"(integer) {apagados}\n"
@@ -147,7 +201,7 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
             traceback.print_exc()
             resposta = "ERR\n"
 
-        print(f"[Recebido]: {linha_bytes!r}")
+        print(f"[Recebido]: {partes!r}")
                     
         # Envia os dados de volta para o cliente (Echo)
         client_socket.sendall(resposta.encode('utf-8'))
@@ -180,12 +234,16 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, tratar_sinal)
     signal.signal(signal.SIGTERM, tratar_sinal)
 
-    with open('log.aof', 'r') as log:
-        for linha in log:
-            linha = linha.strip()
-            if not linha:
-                continue
-            aplicar_comando(linha)
+    with open('log.aof', 'rb') as log:
+        buffer = log.read()
+
+    while True:
+        resultado = ler_comando_resp(buffer)
+        if resultado is None:
+            break
+        partes, consumidos = resultado
+        buffer = buffer[consumidos:]
+        aplicar_comando(partes)
 
     while True:
         eventos = sel.select(timeout=1)
