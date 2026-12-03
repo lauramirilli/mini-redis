@@ -22,10 +22,6 @@ COMANDOS = {
     'SET': (2, None),
 }
 
-def parsear(linha):
-    parse = linha.split(" ")
-    return parse[0].upper(), parse[1:]
-
 def validar_set(args):
     if len(args) == 2:
         return None
@@ -157,10 +153,10 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
 
         try:
             if comando not in COMANDOS:
-                resposta = f"ERR unknown command '{comando.lower()}', with args beginning with: {' '.join(args)}\n"
+                resposta = resp_erro(f"ERR unknown command '{comando.lower()}', with args beginning with: {' '.join(args)}")
 
             elif len(args) < COMANDOS[comando][0] or (COMANDOS[comando][1] is not None and len(args) > COMANDOS[comando][1]):
-                resposta = f"ERR wrong number of arguments for '{comando.lower()}' command\n"
+                resposta = resp_erro(f"ERR wrong number of arguments for '{comando.lower()}' command")
             
             else:
                 chave = args[0]
@@ -169,7 +165,7 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
                 if comando == 'SET':
                     erro = validar_set(args)
                     if erro:
-                        resposta = erro
+                        resposta = resp_erro(erro)
                     else:
                         quando_expira = aplicar_comando(partes)
                         valor = args[1]
@@ -180,26 +176,29 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
                             arquivo_log.write(escrever_comando_resp(partes))
                         arquivo_log.flush()
                         os.fsync(arquivo_log.fileno())
-                        resposta = "OK\n"
+                        resposta = resp_simples("OK")
                 elif comando == 'GET':
-                    valor, quando_expira = dicionario.get(chave, ("(nil)", -1))
-                    agora = time.time() * 1000
-                    if quando_expira == -1 or agora <= quando_expira:
-                        resposta = f"{valor}\n"
+                    if chave not in dicionario:
+                        resposta = resp_nil()
                     else:
-                        dicionario.pop(chave)
-                        resposta = f"(nil)\n"
+                        valor, quando_expira = dicionario.get(chave, ("(nil)", -1))
+                        agora = time.time() * 1000
+                        if quando_expira == -1 or agora <= quando_expira:
+                            resposta = resp_bulk(valor)
+                        else:
+                            dicionario.pop(chave)
+                            resposta = resp_nil()
                 elif comando == 'DEL':
                     apagados = aplicar_comando(partes)
                     if apagados > 0:
                         arquivo_log.write(escrever_comando_resp(partes))
                         arquivo_log.flush()
                         os.fsync(arquivo_log.fileno())
-                    resposta = f"(integer) {apagados}\n"
+                    resposta = resp_inteiro(apagados)
                 
         except Exception as erro:
             traceback.print_exc()
-            resposta = "ERR\n"
+            resposta = resp_erro("ERR")
 
         print(f"[Recebido]: {partes!r}")
                     
