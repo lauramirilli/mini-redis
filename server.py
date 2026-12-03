@@ -29,19 +29,19 @@ def validar_set(args):
     if len(args) == 2:
         return None
     if len(args) != 4:
-        return "ERR syntax error\n"
+        return "ERR syntax error"
     
     opcao = args[2]
     if opcao.upper() not in ("EX", "PXAT"):
-        return "ERR syntax error\n"
+        return "ERR syntax error"
     
     try:
         numero = int(args[3])
     except ValueError:
-        return "ERR value is not an integer or out of range\n"
+        return "ERR value is not an integer or out of range"
 
     if numero <= 0:
-        return "ERR invalid expire time in 'set' command\n"
+        return "ERR invalid expire time in 'set' command"
     
     return None
 

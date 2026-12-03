@@ -3,6 +3,7 @@ import time
 import pytest
 
 from server import (
+    ErroProtocolo,
     aplicar_comando,
     dicionario,
     escrever_comando_resp,
@@ -50,6 +51,60 @@ def test_ler_valor_com_acento():
     assert partes == ["GET", "joão"]
 
 
+def test_ler_buffer_vazio_devolve_none():
+    assert ler_comando_resp(b"") is None
+
+
+def test_ler_dolar_ainda_nao_chegou_devolve_none():
+    assert ler_comando_resp(b"*3\r\n") is None
+
+
+def test_ler_string_vazia_e_valida():
+    assert ler_comando_resp(b"*2\r\n$3\r\nGET\r\n$0\r\n\r\n") == (["GET", ""], 19)
+
+
+# --- erros de protocolo ---
+
+def test_erro_sem_asterisco():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"GET nome\r\n")
+
+
+def test_erro_quantidade_nao_numerica():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"*abc\r\n")
+
+
+def test_erro_array_vazio():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"*0\r\n")
+
+
+def test_erro_array_negativo():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"*-1\r\n")
+
+
+def test_erro_sem_dolar():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"*1\r\nGET\r\n")
+
+
+def test_erro_tamanho_nao_numerico():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"*1\r\n$abc\r\nGET\r\n")
+
+
+def test_erro_tamanho_negativo():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"*1\r\n$-5\r\nGET\r\n")
+
+
+def test_erro_utf8_invalido():
+    with pytest.raises(ErroProtocolo):
+        ler_comando_resp(b"*1\r\n$1\r\n\xc3\r\n")
+
+
 # --- escrever_comando_resp ---
 
 def test_escrever_comando():
@@ -85,28 +140,28 @@ def test_validar_set_opcao_minuscula_e_valida():
 
 
 def test_validar_set_quantidade_errada():
-    assert validar_set(["nome", "Laura", "c"]) == "ERR syntax error\n"
+    assert validar_set(["nome", "Laura", "c"]) == "ERR syntax error"
 
 
 def test_validar_set_opcao_desconhecida():
-    assert validar_set(["nome", "Laura", "c", "d"]) == "ERR syntax error\n"
+    assert validar_set(["nome", "Laura", "c", "d"]) == "ERR syntax error"
 
 
 def test_validar_set_numero_nao_inteiro():
     assert validar_set(["nome", "Laura", "EX", "abc"]) == (
-        "ERR value is not an integer or out of range\n"
+        "ERR value is not an integer or out of range"
     )
 
 
 def test_validar_set_numero_zero():
     assert validar_set(["nome", "Laura", "EX", "0"]) == (
-        "ERR invalid expire time in 'set' command\n"
+        "ERR invalid expire time in 'set' command"
     )
 
 
 def test_validar_set_numero_negativo():
     assert validar_set(["nome", "Laura", "EX", "-5"]) == (
-        "ERR invalid expire time in 'set' command\n"
+        "ERR invalid expire time in 'set' command"
     )
 
 
