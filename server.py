@@ -22,6 +22,9 @@ COMANDOS = {
     'SET': (2, None),
 }
 
+class ErroProtocolo(Exception):
+    pass
+
 def validar_set(args):
     if len(args) == 2:
         return None
@@ -86,30 +89,52 @@ def resp_nil():
     return f"$-1\r\n"
 
 def ler_comando_resp(buffer):
+    if buffer and buffer[0:1] != b"*":
+        raise ErroProtocolo("Protocol error: expected '*'")
+
     fim = buffer.find(b"\r\n")
 
     if fim == -1:
         return None
-    
-    qnt_args = int(buffer[1:fim])
+
+    try:
+        qnt_args = int(buffer[1:fim])
+    except ValueError:
+        raise ErroProtocolo("Protocol error: invalid multibulk length")
+
+    if qnt_args < 1:
+        raise ErroProtocolo("Protocol error: invalid multibulk length")
 
     pos = fim + 2
     args = []
 
     for _ in range(qnt_args):
+        if pos < len(buffer) and buffer[pos:pos + 1] != b"$":
+            raise ErroProtocolo("Protocol error: expected '$'")
+        
         fim = buffer.find(b"\r\n", pos)
-
         if fim == -1:
             return None
 
-        numero = int(buffer[pos + 1:fim])
+        try:
+            numero = int(buffer[pos + 1:fim])
+        except ValueError:
+            raise ErroProtocolo("Protocol error: invalid bulk length")
+
+        if numero < 0:
+            raise ErroProtocolo("Protocol error: invalid bulk length")
+        
         inicio = fim + 2
         final = inicio + numero
 
         if final + 2 > len(buffer):
             return None
 
-        args.append(buffer[inicio:final].decode("utf-8"))
+        try:
+            args.append(buffer[inicio:final].decode("utf-8"))
+        except ValueError:
+            raise ErroProtocolo("Protocol error: invalid UTF-8")
+        
         pos = final + 2
 
     return args, pos
@@ -143,7 +168,14 @@ def atender_cliente(client_socket, dado_extra, arquivo_log):
     dado_extra["buffer"] += data
 
     while True:
-        resultado = ler_comando_resp(dado_extra["buffer"])
+        try:
+            resultado = ler_comando_resp(dado_extra["buffer"])
+        except ErroProtocolo as erro:
+            client_socket.sendall(resp_erro(f"ERR {erro}").encode('utf-8'))
+            sel.unregister(client_socket)
+            client_socket.close()
+            return
+
         if resultado is None:
             break
         partes, consumidos = resultado
